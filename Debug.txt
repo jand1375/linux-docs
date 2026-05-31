@@ -1,0 +1,44 @@
+Logs: tail first, journalctl second
+journalctl is great for systemd service failures:
+
+sudo journalctl -xeu apache2
+sudo journalctl -u glance-api -n 100 --no-pager
+
+Python traceback
+sudo tail -n 100 /var/log/keystone/keystone.log
+sudo tail -n 100 /var/log/glance/glance-api.log
+sudo tail -n 100 /var/log/apache2/error.log
+sudo tail -n 100 /var/log/apache2/keystone-error.log
+
+tail -f
+sudo tail -f /var/log/glance/glance-api.log
+
+The -f means:
+“follow the log live”
+
+(1) sudo tail -f /var/log/glance/glance-api.log
+(2)    In terminal 2:
+     openstack image list
+
+
+
+
+
+Ports and ownership
+sudo ss -ltnp | grep 5000
+sudo ss -ltnp | grep 9292
+ps -ef | grep -E "apache2|keystone|glance|uwsgi" | grep -v grep
+
+Config discovery
+sudo grep -Rni "connection =" /etc/glance /etc/keystone
+sudo grep -Rni "mysql" /etc/glance
+sudo grep -n -A5 -B5 "\[database\]" /etc/glance/glance-api.conf
+
+grep = search text
+-R = recursive
+-n = show line numbers
+-i = ignore case
+-A5 = show 5 lines after
+-B5 = show 5 lines before
+2>/dev/null = hide permission errors
+
