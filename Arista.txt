@@ -1,0 +1,8 @@
+show inventory
+show interfaces status
+show interfaces transceiver dom
+
+IF DOING TRANCEIVERS AND GET ERR-DISABLED or INACTIVE
+enable
+configure terminal
+service unsupported-transceiver

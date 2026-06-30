@@ -1,0 +1,26 @@
+/etc/networking/interfaces
+EXAMPLE:
+
+auto eno3
+iface eno3 inet static
+address 10.0.0.1
+netmask 255.255.255.0
+
+10G EXAMPLE
+auto eno3
+iface eno3 inet static
+address 10.0.0.1
+netmask 255.255.255.0
+mtu 9000
+
+
+BRING PHYSICAL LINK UP
+sudo ip link set eno3 up
+sudo ip link set eno4 down
+
+
+
+CONTROL PHYSICAL LINK AFTER ACTIVATED
+sudo ifdown /dev/       Bring interface down
+sudo ifup   /dev/		Bring interface up
+

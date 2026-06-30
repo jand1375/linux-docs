@@ -1,0 +1,37 @@
+Creating VLAN Tags
+1. Click on Devices under Assignments
+2. Select your physical LAN Port
+3. VLAN TAG: Type 10
+4. Enter Descritption
+5. Save
+
+Assign Interfaces
+1. Navigate to Interfaces Assignments
+2. Look at the bottom of the page under Assign new
+3. In the dropdown, select vlan interface. 
+4. It will generate a name like OPT1
+
+Enable and Configure IP Address
+1. Click on your vlan [OPT1]
+2. Check Enable Interfaces
+3. Enter Description
+4. Scroll down to Stativ IPv4 Configuration
+5. Under IPv4 Address type 192.168.10.1/24
+6. Save and Apply
+
+Configure DHCP Servers KEA
+1.   Go to Option Tab
+       -- click add
+	   -- Description Global_DNS
+	   -- Leave Match Cose, Match Encoding, Match Data blank
+	   -- Set DHCP Option Section
+	             -- SET CODE dropdown to domain server [6]
+				 -- SET ENCODING ipv4-address
+				 -- SET DATA DNS server 1.1.1.1
+				                        8.8.8.8
+	   --Save
+Build Subnets
+       -- pool range
+	   -- Options Global_DNS
+
+	  

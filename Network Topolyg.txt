@@ -1,0 +1,55 @@
+Internet
+    │
+T-Mobile Gateway (192.168.12.1)
+    │
+ISR4331
+Outside: 192.168.12.x
+Inside : 10.99.0.254
+    │
+OPNsense WAN: 10.99.0.2
+OPNsense LAN: 10.90.0.2
+    │
+Catalyst 3850 SVI: 10.90.0.1
+    │
+VLANs 10,20,30,40,50,60
+
+######ISR4331 Configuration#######
+Outside Interface
+T-Mobile Gateway
+Network: 192.168.12.0/24
+Interface marked as: ip nat outside
+
+Inside Interface
+Connected to: OPENSENSE
+Network: 10.99.0.0/24
+Address: 10.99.0.254/24
+Interface marked as: ip nat inside
+
+NAT
+access-list 1 permit 10.0.0.0 0.255.255.255
+ip nat inside source list 1 interface <WAN Interface> overload
+The ACL tells NAT:
+NAT every 10.x.x.x address.
+That means later all of these work automatically:
+10.10.0.0/24
+10.20.0.0/24
+10.30.0.0/24
+10.40.0.0/24
+10.50.0.0/24
+10.60.0.0/24
+10.90.0.0/24
+
+Default Route
+The ISR has a default route pointing to the T-Mobile gateway.
+ip route 0.0.0.0 0.0.0.0 192.168.12.1
+
+############# OPNSENSE CONFIG ###################
+WAN        10.99.0.2/24
+Gateway:   10.99.0.254 (THE ISR)
+LAN:       10.90.0.2/24 This is now the inside interface facing the 3850.
+
+
+
+
+
+

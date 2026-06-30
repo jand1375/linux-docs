@@ -1,0 +1,222 @@
+User Executive mode
+enable
+
+Global Configuration Mode
+configure terminal
+* prompt should change to Switch(config)#
+
+Creating VLAN database
+1. Enter global config mode
+2. Enter after each line
+3. vlan 10
+4. name Management
+5. exit
+6. Verify with:
+   show vlan brief
+   
+Creating Trunk
+1. Enter global config mode
+2. Enter after each line
+3. interface GigabitEthernet1/0/1
+   description Uplink to
+   switchport mode trunk
+   no shutdown
+   exit
+4. Verify Trunk is Active
+   show interface trunk
+
+Configuring Ports for VLANS
+1. Enter global config mode
+   interface range gigabitEthernet 1/0/25 - 30 *spaces around hyphen
+   description whatever
+   switchport mode access
+   switchport access vlan #
+   spanning-tree portfast
+   no shutdown
+   exit
+   
+   
+Add a Port to a VLAN
+1. Enter global config mode
+   interface gi1/0/Port_Number
+   switchport mode access
+   switchport access vlan #
+   spanning-tree portfast
+   end
+   write memory
+   
+Saving Everything
+1. Enter enable mode
+   copy running-config startup-config
+   
+   
+   
+########### CISCO CHEATSHEET ###############
+NAVIGATION
+enable
+configure terminal
+exit
+end
+
+write memory
+copy running-config startup-config
+
+reload
+
+##SHOW COMMANDS##
+
+BASIC INFORMATION
+show version
+show inventory
+show license summary
+show clock
+show users
+show running-config
+show startup-config
+
+INTERFACES
+show interfaces status
+show interfaces description
+show interfaces
+show ip interface brief
+show interface gi1/0/1
+
+MAC ADDRESS TABLE
+show mac address-table
+show mac address-table dynamic
+show mac address-table interface gi1/0/1
+
+VLANS
+show vlan brief
+show vlan id 10
+show interfaces trunk
+
+NEIGHBORS
+CDP
+show cdp neighbors
+show cdp neighbors detail
+EVERYONE
+show lldp neighbors
+show lldp neighbors detail
+
+ARP
+show ip arp
+
+ROUTES
+show ip route
+
+SSH
+show ip ssh
+show ssh
+
+LOGS
+show logging
+show logging | include ERROR
+
+
+###VLAN MANAGEMENT ####
+CREATE VLAN
+configure terminal
+vlan 10
+ name USERS
+vlan 20
+ name SERVERS
+end
+VERIFY
+show vlan brief
+
+DELETE VLAN
+configure terminal
+no vlan 10
+end
+
+ACCESS PORTS
+Assign a port to a VLAN:
+configure terminal
+interface gi1/0/10
+switchport mode access
+switchport access vlan 10
+description User-PC
+end
+VERIFY
+show interfaces gi1/0/10 switchport
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
