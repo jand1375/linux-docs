@@ -43,10 +43,53 @@ Default Route
 The ISR has a default route pointing to the T-Mobile gateway.
 ip route 0.0.0.0 0.0.0.0 192.168.12.1
 
-############# OPNSENSE CONFIG ###################
-WAN        10.99.0.2/24
-Gateway:   10.99.0.254 (THE ISR)
-LAN:       10.90.0.2/24 This is now the inside interface facing the 3850.
+############# CISCO 3850 ###################
+Enable Layer 3 Routing
+conf t
+ip routing
+end
+write memory
+
+Set Default Route
+ip route 0.0.0.0 0.0.0.0 10.90.0.2 (transit port)
+
+
+Create the VLAN
+conf t
+vlan 10
+ name SERVERS
+exit
+
+Assign Access Ports
+interface range gi1/0/1-6
+switchport mode access
+switchport access vlan 10
+spanning-tree portfast
+exit
+
+Create the SVI (Layer 3 Interface)
+interface vlan10
+ip address 10.10.0.1 255.255.255.0
+no shutdown
+exit
+
+Reserve Static Addresses
+ip dhcp excluded-address 10.10.0.1 10.10.0.99
+ip dhcp excluded-address 10.10.0.200 10.10.0.254
+
+Create DHCP Pool
+ip dhcp pool SERVERS
+network 10.10.0.0 255.255.255.0
+default-router 10.10.0.1
+dns-server 1.1.1.1 8.8.8.8
+domain-name nyxquant.local
+exit
+
+
+
+
+
+
 
 
 

@@ -146,6 +146,85 @@ show interfaces gi1/0/10 switchport
 
 
 
+######### ISR COMMANDS FOR MY TOPOLOGy ####
+show ip route
+show ip route static
+show running-config | include ^ip route
+
+show access-lists NAT_INSIDE
+show ip nat translations
+show ip nat statistics
+show ip interface brief
+
+**** To See ALL current Static Routes
+show running-config | include ^ip route
+show ip route static
+
+**** TO ADD STATIC ROUTE
+conf t
+ip route 10.30.0.0 255.255.255.0 10.99.0.2
+end
+write memory
+
+*** UPDATE NAT_INSIDE
+ip access-list standard NAT_INSIDE
+permit 10.30.0.0 0.0.0.255
+
+confirm it with
+show access-lists NAT_INSIDE
+
+
+
+
+
+###########################
+Cisco SNMP SERVER CONFIG
+
+Step 1 - Create an SNMP View
+conf t
+snmp-server view ALL iso included
+
+Step 2 - Create an SNMP Group
+conf t
+snmp-server group PROMETHEUS v3 priv read ALL
+
+show snmp group
+
+Step 3 - Create an SNMPv3 User
+conf t
+snmp-server user nyx PROMETHEUS v3 \
+ auth sha <AUTH_PASSWORD> \
+ priv aes 128 <PRIV_PASSWORD>
+ 
+ show snmp user
+ 
+Step 4 - Test SNMPv3
+snmpwalk \
+  -v3 \
+  -l authPriv \
+  -u nyx \
+  -a SHA \
+  -A "<AUTH_PASSWORD>" \
+  -x AES \
+  -X "<PRIV_PASSWORD>" \
+  10.90.0.1 \
+  sysName
+###########################################################################
+DHCP SETUP
+
+conf t
+ip dhcp excluded-address 10.30.0.1 10.30.0.99
+end
+
+conf t
+ip dhcp pool API_SSH_NET
+network 10.30.0.0 255.255.255.0
+default-router 10.30.0.1
+dns-server 1.1.1.1 8.8.8.8
+domain-name nyxquant.local
+end
+
+
 
 
 
