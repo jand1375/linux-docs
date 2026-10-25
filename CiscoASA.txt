@@ -1,0 +1,1249 @@
+================================================================================
+CISCO ASA QUIET MODE EDGE FIREWALL / ROUTER
+Provisioning Report
+Date: 2026-10-01
+================================================================================
+
+PURPOSE
+-------
+
+Build a low-noise Internet edge using the recovered Cisco ASA.
+
+The existing full-rack Internet path remains available:
+
+    T-Mobile
+        |
+      ISR4331
+        |
+    NixOS Firewall
+        |
+    VLAN 90 - NIX_TRANSIT
+        |
+    Cisco 3850
+
+The new quiet-mode path is:
+
+    T-Mobile
+        |
+       ASA
+        |
+    VLAN 91 - ASA_TRANSIT
+        |
+    Cisco 3850
+
+The Cisco 3850 continues to own and route the internal VLANs.
+
+Switching between the two modes requires changing only the default route
+on the Cisco 3850.
+
+
+================================================================================
+ADDRESSING
+================================================================================
+
+ASA OUTSIDE
+-----------
+
+Physical interface:
+    GigabitEthernet1/1
+
+Name:
+    outside
+
+Security level:
+    0
+
+Addressing:
+    DHCP from T-Mobile
+
+Address obtained during provisioning:
+    192.168.12.112/24
+
+T-Mobile gateway:
+    192.168.12.1
+
+
+ASA INSIDE / TRANSIT
+--------------------
+
+Physical interface:
+    GigabitEthernet1/2
+
+Name:
+    inside
+
+Security level:
+    100
+
+ASA address:
+    10.91.0.1/30
+
+
+CISCO 3850 ASA TRANSIT
+----------------------
+
+VLAN:
+    91
+
+Name:
+    ASA_TRANSIT
+
+3850 SVI:
+    10.91.0.2/30
+
+Physical 3850 port:
+    GigabitEthernet1/0/2
+
+Port mode:
+    access
+
+Access VLAN:
+    91
+
+
+TRANSIT NETWORK
+---------------
+
+    10.91.0.0/30
+
+ASA:
+    10.91.0.1
+
+3850:
+    10.91.0.2
+
+
+EXISTING NIX TRANSIT
+--------------------
+
+VLAN:
+    90
+
+Name:
+    NIX_TRANSIT
+
+Existing Nix next hop:
+    10.90.0.2
+
+Existing full-rack default route:
+
+    ip route 0.0.0.0 0.0.0.0 10.90.0.2
+
+
+================================================================================
+INTERNAL NETWORKS SERVED BY ASA QUIET MODE
+================================================================================
+
+VLAN 10:
+    10.10.0.0/24
+
+VLAN 20:
+    10.20.0.0/24
+
+VLAN 30:
+    10.30.0.0/24
+
+VLAN 50:
+    10.50.0.0/24
+
+VLAN 60:
+    10.60.0.0/24
+
+
+NOT INCLUDED:
+
+VLAN 40:
+    Intentionally excluded.
+    HOME_ASSIST will be redesigned separately in the future.
+
+VLAN 90:
+    NIX_TRANSIT.
+    Not routed through ASA.
+
+VLAN 91:
+    ASA_TRANSIT.
+    Directly connected to ASA; no static route required.
+
+
+================================================================================
+PHASE 1 - INITIAL ASA INSPECTION
+================================================================================
+
+Initial useful commands:
+
+    show version
+    show interface ip brief
+    show route
+
+The recovered ASA initially had no usable edge configuration.
+
+The activation key warning was present, but the permanent/base licensed
+features required for this lab were available.
+
+
+================================================================================
+PHASE 2 - CONFIGURE ASA OUTSIDE INTERFACE
+================================================================================
+
+Enter configuration mode:
+
+    configure terminal
+
+Configure GigabitEthernet1/1:
+
+    interface GigabitEthernet1/1
+     description WAN
+     nameif outside
+     security-level 0
+     ip address dhcp setroute
+     no shutdown
+
+Exit:
+
+    end
+
+
+Verify:
+
+    show interface ip brief
+    show route
+
+
+RESULT DURING BUILD:
+
+GigabitEthernet1/1 obtained:
+
+    192.168.12.112
+
+DHCP installed the default route:
+
+    S* 0.0.0.0 0.0.0.0 [1/0] via 192.168.12.1, outside
+
+Connected outside network:
+
+    C 192.168.12.0 255.255.255.0 is directly connected, outside
+
+
+Test Internet directly from ASA:
+
+    ping 192.168.12.1
+    ping 8.8.8.8
+
+Both succeeded.
+
+
+Save:
+
+    write memory
+
+
+================================================================================
+PHASE 3 - CONFIGURE ASA INSIDE / VLAN91 TRANSIT
+================================================================================
+
+Configure GigabitEthernet1/2:
+
+    configure terminal
+
+    interface GigabitEthernet1/2
+     description ASA_TRANSIT
+     nameif inside
+     security-level 100
+     ip address 10.91.0.1 255.255.255.252
+     no shutdown
+
+    end
+
+
+Verify:
+
+    show interface ip brief
+
+
+Expected:
+
+    GigabitEthernet1/2    10.91.0.1    up    up
+
+
+NOTE:
+
+255.255.255.252 is /30.
+
+The subnet is:
+
+    10.91.0.0/30
+
+Usable addresses:
+
+    10.91.0.1
+    10.91.0.2
+
+Broadcast:
+
+    10.91.0.3
+
+
+================================================================================
+PHASE 4 - VERIFY / CONFIGURE CISCO 3850 VLAN91
+================================================================================
+
+During provisioning it was discovered that VLAN 91 and its access port
+had already been created previously.
+
+Verification:
+
+    show vlan brief
+
+VLAN 91 existed as:
+
+    91    ASA_TRANSIT
+
+
+Physical port configuration:
+
+    show running-config interface GigabitEthernet1/0/2
+
+
+Configuration:
+
+    interface GigabitEthernet1/0/2
+     description TRANSIT_ASA
+     switchport access vlan 91
+     switchport mode access
+
+
+The ASA cable was connected to:
+
+    Cisco 3850 GigabitEthernet1/0/2
+
+
+The 3850 VLAN91 SVI was:
+
+    10.91.0.2/30
+
+
+Verify Layer-3 connectivity.
+
+From ASA:
+
+    ping 10.91.0.2
+
+From 3850:
+
+    ping 10.91.0.1
+
+
+RESULT:
+
+    SUCCESS BOTH DIRECTIONS
+
+
+Save 3850:
+
+    write memory
+
+
+================================================================================
+PHASE 5 - ASA STATIC RETURN ROUTES
+================================================================================
+
+The Cisco 3850 remains the router for the internal VLANs.
+
+Therefore the ASA needs routes back to those networks through:
+
+    10.91.0.2
+
+
+Configure:
+
+    configure terminal
+
+    route inside 10.10.0.0 255.255.255.0 10.91.0.2
+    route inside 10.20.0.0 255.255.255.0 10.91.0.2
+    route inside 10.30.0.0 255.255.255.0 10.91.0.2
+    route inside 10.50.0.0 255.255.255.0 10.91.0.2
+    route inside 10.60.0.0 255.255.255.0 10.91.0.2
+
+    end
+
+
+Verify:
+
+    show route
+
+
+EXPECTED ROUTING TABLE COMPONENTS:
+
+Default:
+
+    0.0.0.0/0
+        via 192.168.12.1
+        outside
+
+Internal:
+
+    10.10.0.0/24
+        via 10.91.0.2
+        inside
+
+    10.20.0.0/24
+        via 10.91.0.2
+        inside
+
+    10.30.0.0/24
+        via 10.91.0.2
+        inside
+
+    10.50.0.0/24
+        via 10.91.0.2
+        inside
+
+    10.60.0.0/24
+        via 10.91.0.2
+        inside
+
+Directly connected:
+
+    10.91.0.0/30
+        inside
+
+    192.168.12.0/24
+        outside
+
+
+Save:
+
+    write memory
+
+
+================================================================================
+PHASE 6 - CONFIGURE ASA PAT / AUTO NAT
+================================================================================
+
+ASA 9.x object NAT was used.
+
+This is different from the classic IOS/IOS-XE ISR configuration using:
+
+    ACL
+    ip nat inside
+    ip nat outside
+    ip nat inside source ... overload
+
+
+ASA uses network objects and Auto NAT.
+
+
+Configure VLAN 10:
+
+    configure terminal
+
+    object network VLAN10_NET
+     subnet 10.10.0.0 255.255.255.0
+     nat (inside,outside) dynamic interface
+
+
+Configure VLAN 20:
+
+    object network VLAN20_NET
+     subnet 10.20.0.0 255.255.255.0
+     nat (inside,outside) dynamic interface
+
+
+Configure VLAN 30:
+
+    object network VLAN30_NET
+     subnet 10.30.0.0 255.255.255.0
+     nat (inside,outside) dynamic interface
+
+
+Configure VLAN 50:
+
+    object network VLAN50_NET
+     subnet 10.50.0.0 255.255.255.0
+     nat (inside,outside) dynamic interface
+
+
+Configure VLAN 60:
+
+    object network VLAN60_NET
+     subnet 10.60.0.0 255.255.255.0
+     nat (inside,outside) dynamic interface
+
+
+Exit:
+
+    end
+
+
+Verify:
+
+    show nat
+
+
+Expected Auto NAT policies:
+
+    (inside) to (outside) source dynamic VLAN10_NET interface
+    (inside) to (outside) source dynamic VLAN20_NET interface
+    (inside) to (outside) source dynamic VLAN30_NET interface
+    (inside) to (outside) source dynamic VLAN50_NET interface
+    (inside) to (outside) source dynamic VLAN60_NET interface
+
+
+Meaning of:
+
+    nat (inside,outside) dynamic interface
+
+Traffic sourced from the specified inside network is dynamically PATed
+to the ASA outside interface address.
+
+
+Save:
+
+    write memory
+
+
+================================================================================
+PHASE 7 - CAPTURE EXISTING 3850 DEFAULT ROUTE BEFORE CUTOVER
+================================================================================
+
+IMPORTANT:
+
+The existing full-rack route was documented BEFORE changing anything.
+
+
+Command:
+
+    show running-config | include ^ip route
+
+
+Existing route:
+
+    ip route 0.0.0.0 0.0.0.0 10.90.0.2
+
+
+This became the known rollback route.
+
+
+================================================================================
+PHASE 8 - CUT CISCO 3850 OVER TO ASA
+================================================================================
+
+DO NOT initially save this change until ASA operation is verified.
+
+
+Enter configuration:
+
+    configure terminal
+
+
+Remove Nix default:
+
+    no ip route 0.0.0.0 0.0.0.0 10.90.0.2
+
+
+Install ASA default:
+
+    ip route 0.0.0.0 0.0.0.0 10.91.0.1
+
+
+Exit:
+
+    end
+
+
+Verify:
+
+    show running-config | include ^ip route
+
+
+Expected:
+
+    ip route 0.0.0.0 0.0.0.0 10.91.0.1
+
+
+================================================================================
+PHASE 9 - INITIAL TEST / ICMP FAILURE
+================================================================================
+
+Test host:
+
+    VLAN 50
+    10.50.0.103
+
+
+Initial test:
+
+    ping 8.8.8.8
+
+
+RESULT:
+
+    100% packet loss
+
+
+IMPORTANT:
+
+This initially looked like Internet forwarding had failed.
+
+DO NOT assume general Internet failure based solely on ICMP.
+
+
+================================================================================
+PHASE 10 - VERIFY ASA NAT AND CONNECTION STATE
+================================================================================
+
+On ASA:
+
+    show nat
+
+
+After the VLAN50 ping attempts, VLAN50 showed activity.
+
+Then:
+
+    show xlate
+
+
+A live PAT translation was visible similar to:
+
+    UDP PAT from inside:10.50.0.103/xxxxx
+    to outside:192.168.12.112/xxxxx
+
+
+Then:
+
+    show conn
+
+
+A real connection was visible from:
+
+    inside 10.50.0.103
+
+through the ASA outside interface.
+
+
+CONCLUSION:
+
+Traffic from VLAN50 was reaching the ASA and NAT was operating.
+
+
+================================================================================
+PHASE 11 - ASA PACKET-TRACER DEBUGGING
+================================================================================
+
+Test:
+
+    packet-tracer input inside icmp 10.50.0.103 8 0 8.8.8.8 detailed
+
+
+Important results:
+
+    ACCESS-LIST:
+        ALLOW
+
+    ROUTE LOOKUP:
+        ALLOW
+
+    Next hop:
+        192.168.12.1
+
+    Egress:
+        outside
+
+    NAT:
+        ALLOW
+
+    Translation:
+        10.50.0.103 -> 192.168.12.112
+
+    ADJACENCY:
+        ALLOW
+
+Final result:
+
+    input-interface: inside
+    input-status: up
+    input-line-status: up
+
+    output-interface: outside
+    output-status: up
+    output-line-status: up
+
+    Action: allow
+
+
+CONCLUSION:
+
+ASA was permitting the outbound ICMP packet.
+
+Routing and NAT were not the problem.
+
+
+================================================================================
+PHASE 12 - TEST REAL INTERNET TRAFFIC
+================================================================================
+
+Instead of relying only on ping, test HTTPS from VLAN50 host.
+
+
+Test Cloudflare:
+
+    curl -I https://1.1.1.1
+
+
+RESULT:
+
+    HTTP/2 301
+
+
+Test DNS + HTTPS:
+
+    curl -I https://www.google.com
+
+
+RESULT:
+
+    HTTP/2 200
+
+
+Normal web browsing was then tested successfully.
+
+
+CONCLUSION:
+
+QUIET MODE INTERNET WAS WORKING.
+
+Working components included:
+
+    VLAN50 -> 3850
+    3850 -> VLAN91
+    VLAN91 -> ASA
+    ASA routing
+    ASA PAT
+    ASA -> T-Mobile
+    DNS
+    TCP
+    HTTPS
+    UDP
+
+Only forwarded ICMP remained broken.
+
+
+================================================================================
+PHASE 13 - INSPECT ASA GLOBAL INSPECTION POLICY
+================================================================================
+
+Commands:
+
+    show running-config policy-map
+    show running-config class-map
+    show running-config service-policy
+
+
+Existing class:
+
+    class-map inspection_default
+     match default-inspection-traffic
+
+
+Existing policy:
+
+    policy-map global_policy
+     class inspection_default
+      inspect dns migrated_dns_map_1
+      inspect ftp
+      inspect h323 h225
+      inspect h323 ras
+      inspect ip-options
+      inspect netbios
+      inspect rsh
+      inspect rtsp
+      inspect skinny
+      inspect esmtp
+      inspect sqlnet
+      inspect sunrpc
+      inspect tftp
+      inspect sip
+
+
+Global application:
+
+    service-policy global_policy global
+
+
+OBSERVATION:
+
+    inspect icmp
+
+was NOT present.
+
+
+================================================================================
+PHASE 14 - ENABLE STATEFUL ICMP INSPECTION
+================================================================================
+
+Add ICMP inspection to the EXISTING global policy.
+
+Do NOT create another policy-map.
+
+
+Commands:
+
+    configure terminal
+
+    policy-map global_policy
+     class inspection_default
+      inspect icmp
+
+    end
+
+
+Test again from VLAN50:
+
+    ping 8.8.8.8
+
+
+RESULT:
+
+    SUCCESS
+
+
+WHY:
+
+The ASA was already allowing the outbound Echo Request.
+
+ICMP inspection allows the ASA to track the initiated ICMP exchange and
+permit the corresponding Echo Reply back through the firewall.
+
+This does NOT simply open unsolicited inbound ICMP through the ASA.
+
+
+Save ASA:
+
+    write memory
+
+
+================================================================================
+PHASE 15 - FINAL SAVE ON CISCO 3850
+================================================================================
+
+After successful:
+
+    HTTPS
+    DNS
+    NAT
+    routing
+    ICMP
+
+save the ASA-mode default route:
+
+    write memory
+
+
+================================================================================
+FINAL QUIET MODE TOPOLOGY
+================================================================================
+
+
+                  INTERNET
+                     |
+                  T-Mobile
+              192.168.12.1
+                     |
+                     |
+            ASA GigabitEthernet1/1
+                  outside
+              DHCP / PAT address
+               192.168.12.112
+                     |
+                    ASA
+                     |
+            GigabitEthernet1/2
+                   inside
+                 10.91.0.1
+                     |
+                     |
+             VLAN 91 ASA_TRANSIT
+               10.91.0.0/30
+                     |
+                     |
+          Cisco 3850 Vlan91 SVI
+                 10.91.0.2
+                     |
+                Cisco 3850
+                     |
+       +-------------+-------------+
+       |             |             |
+     VLAN10        VLAN20        VLAN30
+   10.10.0/24    10.20.0/24    10.30.0/24
+
+                     +
+                     
+                   VLAN50
+                10.50.0.0/24
+                     |
+                  Aironet
+                     |
+                  Wi-Fi
+
+                     +
+
+                   VLAN60
+                10.60.0.0/24
+                     |
+              OpenStack Provider
+
+
+3850 DEFAULT ROUTE:
+
+    0.0.0.0/0 -> 10.91.0.1
+
+
+================================================================================
+FULL RACK MODE TOPOLOGY
+================================================================================
+
+
+                  INTERNET
+                     |
+                  T-Mobile
+                     |
+                  ISR4331
+                     |
+              NixOS Firewall
+                     |
+              VLAN90 NIX_TRANSIT
+                     |
+                Cisco 3850
+
+
+3850 DEFAULT ROUTE:
+
+    0.0.0.0/0 -> 10.90.0.2
+
+
+================================================================================
+MODE SWITCHING CHEAT SHEET
+================================================================================
+
+
+------------------------------------------------------------
+SWITCH FROM FULL RACK MODE -> QUIET ASA MODE
+------------------------------------------------------------
+
+On Cisco 3850:
+
+    configure terminal
+
+    no ip route 0.0.0.0 0.0.0.0 10.90.0.2
+    ip route 0.0.0.0 0.0.0.0 10.91.0.1
+
+    end
+
+Verify:
+
+    show running-config | include ^ip route
+
+Expected:
+
+    ip route 0.0.0.0 0.0.0.0 10.91.0.1
+
+Test:
+
+    ping 10.91.0.1
+    ping 8.8.8.8
+
+Then:
+
+    write memory
+
+
+------------------------------------------------------------
+SWITCH FROM QUIET ASA MODE -> FULL RACK MODE
+------------------------------------------------------------
+
+Power up ISR/Nix infrastructure first.
+
+Then on Cisco 3850:
+
+    configure terminal
+
+    no ip route 0.0.0.0 0.0.0.0 10.91.0.1
+    ip route 0.0.0.0 0.0.0.0 10.90.0.2
+
+    end
+
+Verify:
+
+    show running-config | include ^ip route
+
+Expected:
+
+    ip route 0.0.0.0 0.0.0.0 10.90.0.2
+
+Test Internet connectivity.
+
+Then:
+
+    write memory
+
+
+IMPORTANT:
+
+Existing connections should be expected to break during mode changes.
+
+The upstream NAT/firewall state changes when moving between:
+
+    ASA
+
+and:
+
+    NixOS + ISR
+
+Start new connections after switching modes.
+
+
+================================================================================
+ASA VERIFICATION / TROUBLESHOOTING COMMANDS
+================================================================================
+
+INTERFACES:
+
+    show interface ip brief
+
+
+ROUTING:
+
+    show route
+
+
+NAT RULES:
+
+    show nat
+
+
+ACTIVE TRANSLATIONS:
+
+    show xlate
+
+
+ACTIVE CONNECTIONS:
+
+    show conn
+
+
+POLICY:
+
+    show running-config policy-map
+    show running-config class-map
+    show running-config service-policy
+
+
+SIMULATE VLAN50 -> INTERNET:
+
+    packet-tracer input inside icmp 10.50.0.103 8 0 8.8.8.8 detailed
+
+
+TEST ASA INTERNET:
+
+    ping 192.168.12.1
+    ping 8.8.8.8
+
+
+SAVE:
+
+    write memory
+
+
+================================================================================
+CISCO 3850 VERIFICATION COMMANDS
+================================================================================
+
+VLANs:
+
+    show vlan brief
+
+
+INTERFACES:
+
+    show ip interface brief
+
+
+ASA TRANSIT PORT:
+
+    show running-config interface GigabitEthernet1/0/2
+
+
+DEFAULT ROUTE CONFIGURATION:
+
+    show running-config | include ^ip route
+
+
+TEST ASA TRANSIT:
+
+    ping 10.91.0.1
+
+
+SAVE:
+
+    write memory
+
+
+================================================================================
+FINAL ASA CONFIGURATION CREATED DURING THIS PROJECT
+================================================================================
+
+interface GigabitEthernet1/1
+ description WAN
+ nameif outside
+ security-level 0
+ ip address dhcp setroute
+ no shutdown
+
+interface GigabitEthernet1/2
+ description ASA_TRANSIT
+ nameif inside
+ security-level 100
+ ip address 10.91.0.1 255.255.255.252
+ no shutdown
+
+
+route inside 10.10.0.0 255.255.255.0 10.91.0.2
+route inside 10.20.0.0 255.255.255.0 10.91.0.2
+route inside 10.30.0.0 255.255.255.0 10.91.0.2
+route inside 10.50.0.0 255.255.255.0 10.91.0.2
+route inside 10.60.0.0 255.255.255.0 10.91.0.2
+
+
+object network VLAN10_NET
+ subnet 10.10.0.0 255.255.255.0
+ nat (inside,outside) dynamic interface
+
+object network VLAN20_NET
+ subnet 10.20.0.0 255.255.255.0
+ nat (inside,outside) dynamic interface
+
+object network VLAN30_NET
+ subnet 10.30.0.0 255.255.255.0
+ nat (inside,outside) dynamic interface
+
+object network VLAN50_NET
+ subnet 10.50.0.0 255.255.255.0
+ nat (inside,outside) dynamic interface
+
+object network VLAN60_NET
+ subnet 10.60.0.0 255.255.255.0
+ nat (inside,outside) dynamic interface
+
+
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+
+
+================================================================================
+FINAL 3850 COMPONENTS RELEVANT TO QUIET MODE
+================================================================================
+
+vlan 91
+ name ASA_TRANSIT
+
+
+interface GigabitEthernet1/0/2
+ description TRANSIT_ASA
+ switchport access vlan 91
+ switchport mode access
+
+
+interface Vlan91
+ ip address 10.91.0.2 255.255.255.252
+
+
+QUIET MODE DEFAULT:
+
+    ip route 0.0.0.0 0.0.0.0 10.91.0.1
+
+
+FULL RACK DEFAULT:
+
+    ip route 0.0.0.0 0.0.0.0 10.90.0.2
+
+
+================================================================================
+FUTURE VLAN40 DESIGN - NOT IMPLEMENTED
+================================================================================
+
+VLAN40 / HOME_ASSIST was intentionally excluded from today's ASA routes.
+
+Possible future architecture:
+
+    Remove Layer-3 ownership of VLAN40 from Cisco 3850.
+
+    KEEP:
+        vlan 40
+        existing switchport access vlan 40 assignments
+
+    REMOVE / disable:
+        3850 Vlan40 Layer-3 SVI
+
+    ASA becomes:
+        VLAN40 default gateway
+        VLAN40 firewall
+        VLAN40 DHCP server
+
+Possible physical architecture:
+
+    ASA GigabitEthernet1/3
+          |
+       VLAN40
+          |
+    3850 access port
+          |
+    VLAN40 Layer-2 switching
+          |
+    HOME_ASSIST devices
+
+The 3850 can simultaneously:
+
+    route VLANs 10/20/30/50/60 at Layer 3
+
+and:
+
+    switch VLAN40 only at Layer 2
+
+This work is intentionally deferred.
+
+
+================================================================================
+FINAL STATUS
+================================================================================
+
+ASA outside DHCP:                    PASS
+ASA -> T-Mobile gateway:             PASS
+ASA -> Internet:                     PASS
+
+ASA/3850 VLAN91 transit:             PASS
+Bidirectional transit ping:          PASS
+
+ASA static return routing:           PASS
+ASA Auto NAT/PAT:                    PASS
+
+VLAN50 -> Internet HTTPS:            PASS
+VLAN50 DNS resolution:               PASS
+VLAN50 -> Internet ICMP:             PASS after inspect icmp
+
+Aironet/VLAN50 Internet:             PASS
+
+Quiet Mode:                          OPERATIONAL
+
+Full Rack rollback path retained:    YES
+
+OpenStack VLAN60 architecture
+changed by this project:              NO
+
+VLAN40 changed by this project:      NO
+
+
+================================================================================
+END OF REPORT
+================================================================================
