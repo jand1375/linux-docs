@@ -1,0 +1,12 @@
+REPO STRUCTURE
+
+AWS/
+├── main.tf             # EC2 instances and AMI
+├── providers.tf        # AWS and HTTP providers
+├── networking.tf       # VPC and security groups
+├── variables.tf        # Reusable configuration values
+├── outputs.tf          # Public IPs and instance IDs
+├── cloud-init.yaml     # Initial OS configuration (later)
+├── .gitignore
+├── .terraform.lock.hcl
+└── .terraform/
