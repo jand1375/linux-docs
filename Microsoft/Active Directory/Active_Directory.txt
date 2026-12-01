@@ -1,0 +1,713 @@
+# Microstack — Active Directory Deployment Runbook
+
+## 1. Infrastructure Overview
+
+**Virtualization and storage infrastructure:**
+
+- Cloud platform: OpenStack Gazpacho
+- Host operating system: Debian 13 Trixie
+- Hypervisor: KVM/QEMU
+- Storage backend: Ceph RBD
+- Networking: Neutron / OVN / Geneve
+- OpenStack domain: Nexora
+- OpenStack project: Microstack
+- Guest operating system: Windows Server 2025 Datacenter
+
+**Active Directory infrastructure:**
+
+| Server | IPv4 Address | Role | RAM | vCPU | Disk |
+|---|---|---|---|---|---|
+| DS01 | 192.168.110.204 | Domain Controller / DNS | 8 GB | 2 | 60 GB |
+| SQ01 | 192.168.110.146 | SQL Server Primary (planned) | 8 GB | 4 | 80 GB |
+| SQ02 | 192.168.110.211 | SQL Server Secondary (planned) | 8 GB | 4 | 80 GB |
+
+**Network configuration:**
+
+- Tenant subnet: 192.168.110.0/24
+- Subnet mask: 255.255.255.0
+- Default gateway: 192.168.110.1
+- Internal DNS: 192.168.110.204
+- External DNS forwarder: 1.1.1.1
+
+**Active Directory configuration:**
+
+- Forest: ad.microstack.nexora
+- Root domain: ad.microstack.nexora
+- NetBIOS name: AD
+- Domain functional level: Windows Server 2025
+- Domain Administrator: AD\Administrator
+
+---
+
+## 2. DS01 — Initial Server Configuration
+
+Open PowerShell as Administrator.
+
+Check the current hostname:
+
+    hostname
+
+Rename the computer and reboot:
+
+    Rename-Computer -NewName "DS01" -Restart
+
+After reboot, inspect the network configuration:
+
+    ipconfig /all
+
+Identify the network adapter:
+
+    Get-NetAdapter
+
+Inspect the IPv4 interface:
+
+    Get-NetIPInterface -InterfaceAlias "Ethernet" -AddressFamily IPv4
+
+---
+
+## 3. DS01 — Static IP Configuration
+
+Confirm that the IPv4 address is allocated to the VM's Neutron port before configuring it statically within Windows.
+
+Open the Windows network adapter configuration:
+
+    ncpa.cpl
+
+Navigate to:
+
+Ethernet → Properties → Internet Protocol Version 4 (TCP/IPv4)
+
+Configure the following:
+
+- IP address: 192.168.110.204
+- Subnet mask: 255.255.255.0
+- Default gateway: 192.168.110.1
+- Preferred DNS server: 192.168.110.204
+- Alternate DNS server: Blank
+
+Alternatively, the static IPv4 configuration can be applied using the following command from an elevated PowerShell session:
+
+    netsh interface ipv4 set address name="Ethernet" static 192.168.110.204 255.255.255.0 192.168.110.1
+
+Configure DNS:
+
+    Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses 192.168.110.204
+
+Verify the configuration:
+
+    ipconfig /all
+
+    Get-NetIPConfiguration
+
+Expected:
+
+- DHCP Enabled: No
+- IPv4 Address: 192.168.110.204
+- Default Gateway: 192.168.110.1
+- DNS Server: 192.168.110.204
+
+Retain the Neutron network MTU of 1442.
+
+---
+
+## 4. DS01 — Install Active Directory Domain Services
+
+Using Server Manager:
+
+1. Select Manage.
+2. Select Add Roles and Features.
+3. Select Role-based or feature-based installation.
+4. Select DS01.
+5. Select Active Directory Domain Services.
+6. Select Add Features.
+7. Include management tools.
+8. Complete the installation.
+
+PowerShell equivalent:
+
+    Install-WindowsFeature AD-Domain-Services -IncludeManagementTools
+
+Verify installation:
+
+    Get-WindowsFeature AD-Domain-Services
+
+Expected installation state:
+
+    Installed
+
+---
+
+## 5. DS01 — Promote Server to Domain Controller
+
+Using Server Manager:
+
+1. Select the notification flag.
+2. Select Promote this server to a domain controller.
+3. Select Add a new forest.
+4. Enter root domain: ad.microstack.nexora.
+5. Select Windows Server 2025 forest and domain functional levels.
+6. Enable DNS Server.
+7. Enable Global Catalog.
+8. Leave Read Only Domain Controller disabled.
+9. Configure the Directory Services Restore Mode (DSRM) password.
+10. Leave DNS delegation unchecked.
+11. Set NetBIOS domain name to AD.
+12. Retain the default database, log and SYSVOL paths.
+13. Review configuration.
+14. Run prerequisite checks.
+15. Select Install.
+16. Allow the automatic reboot.
+
+PowerShell equivalent:
+
+    Install-ADDSForest -DomainName "ad.microstack.nexora" -DomainNetbiosName "AD" -InstallDNS
+
+The command prompts for the DSRM password and installation confirmation. Explicit functional levels can be selected through the GUI as described above.
+
+Default Active Directory paths:
+
+- Database: C:\Windows\NTDS
+- Logs: C:\Windows\NTDS
+- SYSVOL: C:\Windows\SYSVOL
+
+The DNS delegation warning is expected because the internal namespace has no existing authoritative parent zone.
+
+After reboot, log in as:
+
+    AD\Administrator
+
+Use the existing Administrator password, not the DSRM password.
+
+---
+
+## 6. DS01 — Verify Active Directory
+
+Display domain information:
+
+    Get-ADDomain
+
+Display forest information:
+
+    Get-ADForest
+
+Display domain controller information:
+
+    Get-ADDomainController
+
+Verify current identity:
+
+    whoami
+
+Expected:
+
+    ad\administrator
+
+Verify all five FSMO roles:
+
+    netdom query fsmo
+
+Expected role owner:
+
+    ds01.ad.microstack.nexora
+
+FSMO roles:
+
+- Schema Master
+- Domain Naming Master
+- PDC Emulator
+- RID Master
+- Infrastructure Master
+
+---
+
+## 7. DS01 — Configure and Verify DNS
+
+Verify domain controller hostname resolution:
+
+    Resolve-DnsName ds01.ad.microstack.nexora
+
+Expected IPv4 address:
+
+    192.168.110.204
+
+Verify LDAP service discovery:
+
+    Resolve-DnsName _ldap._tcp.dc._msdcs.ad.microstack.nexora -Type SRV
+
+Expected target:
+
+    ds01.ad.microstack.nexora
+
+Inspect existing DNS forwarders:
+
+    Get-DnsServerForwarder
+
+Add Cloudflare as an external DNS forwarder if not already configured:
+
+    Add-DnsServerForwarder -IPAddress 1.1.1.1
+
+Verify forwarder configuration:
+
+    Get-DnsServerForwarder
+
+Test external DNS resolution:
+
+    Resolve-DnsName microsoft.com -Server 192.168.110.204
+
+List configured DNS zones:
+
+    Get-DnsServerZone
+
+Domain members must use DS01 for DNS. Public DNS resolvers should be configured as forwarders on DS01 rather than directly on domain members.
+
+---
+
+## 8. DS01 — Domain Controller Health Checks
+
+Check essential services:
+
+    Get-Service NTDS,DNS,ADWS,Netlogon,DFSR
+
+Expected state:
+
+    Running
+
+Run general domain controller diagnostics:
+
+    dcdiag /q
+
+Run targeted diagnostics:
+
+    dcdiag /test:Advertising /test:Services /test:DNS
+
+Run detailed DNS diagnostics:
+
+    dcdiag /test:DNS /v
+
+Verify SYSVOL and NETLOGON shares:
+
+    net share
+
+Expected shares:
+
+    SYSVOL
+    NETLOGON
+
+Verify SYSVOL and Netlogon:
+
+    dcdiag /test:SysVolCheck /test:NetLogons
+
+Verify RID allocation:
+
+    dcdiag /test:RidManager /v
+
+Inspect Netlogon events:
+
+    Get-EventLog -LogName System -Source NETLOGON -Newest 10
+
+Historical startup warnings may remain visible after the underlying condition has resolved. Verify current service health before attempting repairs.
+
+---
+
+## 9. DS01 — Create Organizational Unit and Domain User
+
+Open Active Directory Users and Computers:
+
+    dsa.msc
+
+Create a new Organizational Unit:
+
+1. Right-click ad.microstack.nexora.
+2. Select New → Organizational Unit.
+3. Name the OU Microstack Users.
+4. Right-click Microstack Users.
+5. Select New → User.
+6. Configure the regular domain user account.
+7. Assign a password.
+8. Verify membership under the Member Of tab.
+
+PowerShell equivalent for creating the OU:
+
+    New-ADOrganizationalUnit -Name "Microstack Users" -Path "DC=ad,DC=microstack,DC=nexora"
+
+Verify Organizational Units:
+
+    Get-ADOrganizationalUnit -Filter * | Select-Object Name,DistinguishedName
+
+Verify domain users:
+
+    Get-ADUser -Filter * | Select-Object Name,SamAccountName,Enabled
+
+The regular user should remain a member of Domain Users and should not receive Domain Admins privileges.
+
+---
+
+## 10. DS01 — Configure Group Policy
+
+Open Group Policy Management:
+
+    gpmc.msc
+
+Navigate to:
+
+Forest → Domains → ad.microstack.nexora → Microstack Users
+
+Create and link a new GPO:
+
+    Microstack User Restrictions
+
+Edit the GPO and navigate to:
+
+User Configuration
+→ Policies
+→ Administrative Templates
+→ Control Panel
+→ Prohibit access to Control Panel and PC settings
+
+Set the policy to Enabled.
+
+GPO configuration:
+
+- Linked OU: Microstack Users
+- Link Enabled: Yes
+- Enforced: No
+- Security Filtering: Authenticated Users
+
+Verify the configured policy using the Settings tab in Group Policy Management.
+
+List GPOs using PowerShell:
+
+    Get-GPO -All
+
+Verify OU policy inheritance:
+
+    Get-GPInheritance -Target "OU=Microstack Users,DC=ad,DC=microstack,DC=nexora"
+
+Commands for testing policies on a domain-joined workstation:
+
+    gpupdate /force
+
+    gpresult /r
+
+Generate a Group Policy report:
+
+    gpresult /h C:\gpresult.html
+
+Actual enforcement of the Control Panel restriction should be tested using the regular domain user on a domain-joined workstation.
+
+Leave the Default Domain Policy and Default Domain Controllers Policy unchanged during this exercise.
+
+---
+
+## 11. SQ01 — Join Active Directory
+
+Open PowerShell as Administrator.
+
+Inspect the hostname and network configuration:
+
+    hostname
+
+    ipconfig /all
+
+Configure DNS to point to DS01:
+
+    Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses 192.168.110.204
+
+Verify DNS configuration:
+
+    Get-DnsClientServerAddress -InterfaceAlias "Ethernet" -AddressFamily IPv4
+
+Verify domain controller resolution:
+
+    Resolve-DnsName ds01.ad.microstack.nexora
+
+Verify LDAP service discovery:
+
+    Resolve-DnsName -Type SRV _ldap._tcp.dc._msdcs.ad.microstack.nexora
+
+Verify domain controller discovery:
+
+    nltest /dsgetdc:ad.microstack.nexora
+
+Join Active Directory:
+
+    Add-Computer -DomainName "ad.microstack.nexora" -Credential "AD\Administrator" -Restart
+
+After reboot, select Other user and log in using:
+
+    AD\Administrator
+
+Rename the domain-joined computer:
+
+    Rename-Computer -NewName "SQ01" -DomainCredential (Get-Credential) -Restart
+
+Supply AD\Administrator credentials when prompted.
+
+After reboot, verify:
+
+    hostname
+
+    whoami
+
+    Get-CimInstance Win32_ComputerSystem | Select-Object Name,Domain,PartOfDomain
+
+    Test-ComputerSecureChannel
+
+Expected:
+
+- Hostname: SQ01
+- Domain: ad.microstack.nexora
+- PartOfDomain: True
+- Secure channel: True
+
+---
+
+## 12. SQ02 — Rename and Join Active Directory
+
+Open PowerShell as Administrator.
+
+Inspect the existing configuration:
+
+    hostname
+
+    ipconfig /all
+
+Rename the computer before joining the domain:
+
+    Rename-Computer -NewName "SQ02" -Restart
+
+After reboot, verify the hostname:
+
+    hostname
+
+Configure DNS:
+
+    Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses 192.168.110.204
+
+Verify domain controller discovery:
+
+    nltest /dsgetdc:ad.microstack.nexora
+
+Expected domain controller:
+
+    ds01.ad.microstack.nexora
+
+Join the domain:
+
+    Add-Computer -DomainName "ad.microstack.nexora" -Credential "AD\Administrator" -Restart
+
+After reboot, select Other user and log in using:
+
+    AD\Administrator
+
+Verify membership:
+
+    whoami
+
+    hostname
+
+    Get-CimInstance Win32_ComputerSystem | Select-Object Name,Domain,PartOfDomain
+
+Verify secure channel:
+
+    Test-ComputerSecureChannel -Verbose
+
+Expected:
+
+- Hostname: SQ02
+- Domain: ad.microstack.nexora
+- PartOfDomain: True
+- Secure channel: True
+
+---
+
+## 13. Troubleshooting — Broken Secure Channel
+
+During the SQ02 deployment, domain membership was successful, but the secure channel test initially returned False.
+
+Netlogon reported:
+
+    ERROR_ACCESS_DENIED (0x5)
+
+### Diagnose from the member server
+
+Run the following commands on SQ02 using elevated PowerShell:
+
+    Test-ComputerSecureChannel -Server ds01.ad.microstack.nexora -Verbose
+
+    nltest /sc_query:ad.microstack.nexora
+
+Check time synchronization:
+
+    w32tm /query /status
+
+Expected time source:
+
+    ds01.ad.microstack.nexora
+
+Check DNS:
+
+    Resolve-DnsName ds01.ad.microstack.nexora
+
+### Diagnose from the domain controller
+
+On DS01, verify the computer account:
+
+    Get-ADComputer SQ02 -Properties Enabled,PasswordLastSet,DNSHostName
+
+Expected:
+
+- Enabled: True
+- DNSHostName: SQ02.ad.microstack.nexora
+- SamAccountName: SQ02$
+
+Inspect Netlogon events:
+
+    Get-EventLog -LogName System -Source NETLOGON -Newest 10
+
+Check for Event ID 6167, relevant to potential duplicate machine SID authentication issues:
+
+    Get-WinEvent -FilterHashtable @{LogName='System';ID=6167} -MaxEvents 5
+
+No matching events were found on DS01.
+
+Compare against the other domain member by executing the following on SQ01:
+
+    Test-ComputerSecureChannel
+
+SQ01 returned True, indicating that the problem was likely isolated to SQ02.
+
+### Repair the secure channel
+
+On SQ02, open elevated PowerShell:
+
+    Test-ComputerSecureChannel -Repair -Server ds01.ad.microstack.nexora -Credential (Get-Credential) -Verbose
+
+Supply AD\Administrator credentials.
+
+If the repair fails, reset the machine-account password:
+
+    Reset-ComputerMachinePassword -Server ds01.ad.microstack.nexora -Credential (Get-Credential)
+
+Supply AD\Administrator credentials.
+
+Reboot the member server:
+
+    Restart-Computer
+
+Verify the secure channel:
+
+    Test-ComputerSecureChannel -Verbose
+
+Expected:
+
+    True
+
+**Resolution:** SQ02 ultimately returned True after the repair procedure. The exact original cause was not established. Incorrect credentials during the repair attempts or a machine-account password problem were possible contributing factors.
+
+No domain rebuild, VM rebuild, or removal from Active Directory was required.
+
+---
+
+## 14. DS01 — Centralized Server Management
+
+Open Server Manager on DS01.
+
+1. Select Manage → Add Servers.
+2. Select the Active Directory tab.
+3. Search for SQ01.
+4. Add SQ01 to the selected servers.
+5. Repeat for SQ02.
+6. Open All Servers.
+7. Verify remote manageability.
+
+PowerShell commands to verify computer accounts:
+
+    Get-ADComputer -Filter * | Select-Object Name,DNSHostName,Enabled
+
+Verify remote management connectivity:
+
+    Test-WSMan SQ01
+
+    Test-WSMan SQ02
+
+Test remote PowerShell execution:
+
+    Invoke-Command -ComputerName SQ01,SQ02 -ScriptBlock { hostname }
+
+These commands require appropriate administrative permissions and working WinRM connectivity.
+
+Joining Active Directory does not automatically add a server to the Server Manager inventory. Servers must be added explicitly.
+
+---
+
+## 15. Cold Boot Verification Procedure
+
+After a complete OpenStack infrastructure shutdown and restart, start DS01 before the SQL member servers whenever practical.
+
+On DS01:
+
+    Get-Service NTDS,DNS,ADWS,Netlogon,DFSR
+
+    dcdiag /test:Advertising /test:Services /test:DNS
+
+    netdom query fsmo
+
+    net share
+
+On SQ01 and SQ02:
+
+    hostname
+
+    nltest /dsgetdc:ad.microstack.nexora
+
+    Test-ComputerSecureChannel
+
+    w32tm /query /status
+
+Expected:
+
+- Active Directory services running.
+- DNS operational.
+- Domain controller discoverable.
+- Secure channels return True.
+- Domain time synchronization operational.
+
+---
+
+## 16. Deployment Status
+
+As of November 28, 2026:
+
+- Windows Server 2025 golden image deployed successfully.
+- DS01 promoted to Active Directory domain controller.
+- Active Directory forest ad.microstack.nexora established.
+- Static IPv4 configured on DS01.
+- AD-integrated DNS configured.
+- External DNS forwarding configured.
+- All five FSMO roles verified.
+- SYSVOL and NETLOGON verified.
+- Organizational Unit created.
+- Regular domain user created.
+- Group Policy Object created and linked.
+- SQ01 successfully joined to Active Directory.
+- SQ02 successfully joined to Active Directory.
+- SQ01 secure channel verified.
+- SQ02 secure channel repaired and verified.
+- SQ01 added to centralized Server Manager.
+- SQ02 centralized Server Manager registration pending final confirmation.
+
+## 17. Next Phase — Microsoft SQL Server
+
+Planned tasks:
+
+1. Create dedicated SQL Server service accounts.
+2. Evaluate managed service accounts (gMSA).
+3. Install SQL Server on SQ01.
+4. Install SQL Server on SQ02.
+5. Install SQL Server Management Studio (SSMS).
+6. Configure Windows Authentication.
+7. Configure SQL Server network connectivity.
+8. Practice database creation, backups and restoration.
+9. Configure Windows Server Failover Clustering.
+10. Explore SQL Server Always On Availability Groups.

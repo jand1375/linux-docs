@@ -1,0 +1,862 @@
+# Microsoft SQL Server 2025 Deployment — Microstack
+
+**Deployment date:** November 28, 2026  
+**OpenStack release:** Gazpacho  
+**Hypervisor:** KVM/libvirt  
+**Infrastructure OS:** Debian 13 Trixie  
+**Storage backend:** Ceph RBD / Cinder  
+**Guest OS:** Windows Server 2025 Datacenter  
+**SQL Server edition:** Enterprise Developer  
+**Active Directory domain:** ad.microstack.nexora  
+**OpenStack project:** microstack  
+**OpenStack domain:** Nexora  
+
+---
+
+## 1. Infrastructure Overview
+
+| Server | IP Address | Role |
+|---|---|---|
+| DS01 | 192.168.110.204 | AD DS, DNS, NTP |
+| SQ01 | 192.168.110.146 | SQL Server 2025 |
+| SQ02 | 192.168.110.211 | SQL Server 2025 |
+
+Both SQL servers were deployed from the existing generalized Windows Server 2025 golden image.
+
+### SQL Server VM Specifications
+
+- 4 vCPUs
+- 8 GiB RAM
+- 80 GiB boot volume
+- 120 GiB additional dedicated storage
+- 200 GiB total provisioned storage per SQL server
+- VirtIO network and storage drivers
+- Domain-joined Windows Server 2025
+
+---
+
+## 2. Prerequisites
+
+Before installing SQL Server:
+
+- Join SQ01 and SQ02 to Active Directory.
+- Verify domain secure channels.
+- Configure centralized NTP synchronization.
+- Complete Windows updates.
+- Reboot all servers.
+- Verify Active Directory and DNS functionality.
+
+On SQ01 and SQ02:
+
+```powershell
+Test-ComputerSecureChannel
+w32tm /query /source
+Get-TimeZone
+```
+
+Expected secure channel result:
+
+```text
+True
+```
+
+Expected time source:
+
+```text
+ds01.ad.microstack.nexora
+```
+
+---
+
+## 3. OpenStack Environment Verification
+
+Execute on the OpenStack controller.
+
+```bash
+source microstack-rc
+
+openstack server list
+openstack volume list
+openstack volume type list
+```
+
+Existing boot volumes:
+
+- dc01: 60 GiB
+- sq01: 80 GiB
+- sq02: 80 GiB
+
+Default Cinder volume type uses the Ceph RBD backend.
+
+---
+
+## 4. Ceph Storage Capacity Verification
+
+```bash
+sudo ceph -s
+sudo ceph df
+sudo ceph osd df tree
+```
+
+Cluster capacity observed during deployment:
+
+- Raw capacity: 3.8 TiB
+- Raw available: 3.4 TiB
+- Raw used: 453 GiB
+- Raw utilization: 11.51%
+- Estimated remaining usable capacity: 1021 GiB
+
+Cinder RBD volumes are thin-provisioned.
+
+The MAX AVAIL values reported by individual pools share the underlying cluster capacity and must not be added together.
+
+---
+
+## 5. Cinder Volume Design
+
+Each SQL server uses five independent block volumes.
+
+| Drive | Purpose | Capacity |
+|---|---|---|
+| C: | Windows and SQL binaries | 80 GiB |
+| D: | Database files | 40 GiB |
+| L: | Transaction logs | 20 GiB |
+| T: | TempDB | 20 GiB |
+| B: | Database backups | 40 GiB |
+
+Additional storage per server: 120 GiB.
+
+Total provisioned storage across both SQL servers: 400 GiB.
+
+---
+
+## 6. Create SQ01 Cinder Volumes
+
+```bash
+openstack volume create --size 40 sq01-data
+openstack volume create --size 20 sq01-logs
+openstack volume create --size 20 sq01-tempdb
+openstack volume create --size 40 sq01-backup
+```
+
+Verify volumes are available:
+
+```bash
+openstack volume list
+```
+
+Hot-attach volumes to SQ01:
+
+```bash
+openstack server add volume sq01 sq01-data
+openstack server add volume sq01 sq01-logs
+openstack server add volume sq01 sq01-tempdb
+openstack server add volume sq01 sq01-backup
+```
+
+Verify attachment:
+
+```bash
+openstack volume list
+```
+
+All attached volumes should report `in-use`.
+
+---
+
+## 7. Increase Cinder Project Quota
+
+During SQ02 deployment, the default Cinder quota of 10 volumes was reached.
+
+Error encountered:
+
+```text
+HTTP 413
+VolumeLimitExceeded
+Maximum number of volumes allowed (10) exceeded
+```
+
+Switch to administrative credentials:
+
+```bash
+source admin-openrc
+```
+
+Inspect project quota:
+
+```bash
+openstack quota show --volume microstack
+```
+
+Increase the volume quota:
+
+```bash
+openstack quota set --volumes 50 microstack
+```
+
+Verify:
+
+```bash
+openstack quota show --volume microstack
+```
+
+Return to the Microstack project:
+
+```bash
+source microstack-rc
+```
+
+This operation does not require restarting OpenStack or Ceph services.
+
+---
+
+## 8. Create SQ02 Cinder Volumes
+
+```bash
+openstack volume create --size 40 sq02-data
+openstack volume create --size 20 sq02-logs
+openstack volume create --size 20 sq02-tempdb
+openstack volume create --size 40 sq02-backup
+```
+
+If resuming after the quota error, create only the missing volume.
+
+Verify:
+
+```bash
+openstack volume list
+```
+
+Hot-attach volumes:
+
+```bash
+openstack server add volume sq02 sq02-data
+openstack server add volume sq02 sq02-logs
+openstack server add volume sq02 sq02-tempdb
+openstack server add volume sq02 sq02-backup
+```
+
+Verify:
+
+```bash
+openstack volume list
+```
+
+Both SQL servers now have independent Ceph-backed block volumes.
+
+---
+
+## 9. Windows Disk Configuration
+
+Perform the following procedure independently on SQ01 and SQ02 using elevated PowerShell.
+
+### Identify Disks
+
+```powershell
+Get-Disk | Sort-Object Number | Format-Table Number,SerialNumber,OperationalStatus,PartitionStyle,Size
+```
+
+Disk mapping used during deployment:
+
+| Disk | Drive | Purpose |
+|---|---|---|
+| 0 | C: | Existing OS |
+| 1 | D: | SQLData |
+| 2 | L: | SQLLogs |
+| 3 | T: | SQLTempDB |
+| 4 | B: | SQLBackup |
+
+IMPORTANT: Verify disk serial numbers against Cinder volume UUIDs before initializing or formatting. Disk numbering is not guaranteed to remain consistent on future deployments.
+
+Do not modify Disk 0.
+
+### Bring Offline Disks Online
+
+```powershell
+Set-Disk -Number 2 -IsOffline $false
+Set-Disk -Number 3 -IsOffline $false
+Set-Disk -Number 4 -IsOffline $false
+```
+
+Disk 1 was already online during both deployments.
+
+### Initialize New Disks
+
+```powershell
+Initialize-Disk -Number 1,2,3,4 -PartitionStyle GPT
+```
+
+Verify:
+
+```powershell
+Get-Disk | Sort-Object Number | Format-Table Number,OperationalStatus,PartitionStyle,IsReadOnly
+```
+
+### Create Partitions
+
+```powershell
+New-Partition -DiskNumber 1 -UseMaximumSize -DriveLetter D
+New-Partition -DiskNumber 2 -UseMaximumSize -DriveLetter L
+New-Partition -DiskNumber 3 -UseMaximumSize -DriveLetter T
+New-Partition -DiskNumber 4 -UseMaximumSize -DriveLetter B
+```
+
+### Format Volumes
+
+All dedicated SQL volumes use NTFS with 64 KB allocation units.
+
+```powershell
+Format-Volume -DriveLetter D -FileSystem NTFS -AllocationUnitSize 65536 -NewFileSystemLabel "SQLData"
+
+Format-Volume -DriveLetter L -FileSystem NTFS -AllocationUnitSize 65536 -NewFileSystemLabel "SQLLogs"
+
+Format-Volume -DriveLetter T -FileSystem NTFS -AllocationUnitSize 65536 -NewFileSystemLabel "SQLTempDB"
+
+Format-Volume -DriveLetter B -FileSystem NTFS -AllocationUnitSize 65536 -NewFileSystemLabel "SQLBackup"
+```
+
+### Verify Filesystems
+
+```powershell
+Get-Volume | Format-Table DriveLetter,FileSystemLabel,FileSystem,AllocationUnitSize,HealthStatus,Size
+```
+
+Expected allocation unit sizes:
+
+- C: 4096 bytes
+- D: 65536 bytes
+- L: 65536 bytes
+- T: 65536 bytes
+- B: 65536 bytes
+
+### Create SQL Directory Structure
+
+```powershell
+New-Item -ItemType Directory -Path "D:\SQLData"
+New-Item -ItemType Directory -Path "L:\SQLLogs"
+New-Item -ItemType Directory -Path "T:\SQLTempDB"
+New-Item -ItemType Directory -Path "B:\SQLBackup"
+```
+
+---
+
+## 10. Active Directory Service Accounts
+
+Perform on DS01.
+
+Open Active Directory Users and Computers:
+
+```powershell
+dsa.msc
+```
+
+Create an Organizational Unit:
+
+```text
+Microstack Service Accounts
+```
+
+Distinguished name:
+
+```text
+OU=Microstack Service Accounts,DC=ad,DC=microstack,DC=nexora
+```
+
+Create four dedicated domain service accounts:
+
+| Account | Purpose |
+|---|---|
+| svc_sql01 | SQ01 Database Engine |
+| svc_sqlagent01 | SQ01 SQL Server Agent |
+| svc_sql02 | SQ02 Database Engine |
+| svc_sqlagent02 | SQ02 SQL Server Agent |
+
+Account settings:
+
+- User must change password at next logon: Disabled
+- User cannot change password: Enabled
+- Password never expires: Enabled
+- Account disabled: No
+- Default group membership: Domain Users
+
+Do not grant Domain Admin or local Administrator privileges to the service accounts.
+
+Use unique passwords and store them securely.
+
+Password expiration was disabled for this initial lab. Group Managed Service Accounts (gMSAs) are a future improvement.
+
+### Verify Active Directory Accounts
+
+```powershell
+Get-ADUser -Filter * -SearchBase "OU=Microstack Service Accounts,DC=ad,DC=microstack,DC=nexora" -Properties PasswordNeverExpires | Format-Table SamAccountName,Enabled,PasswordNeverExpires
+```
+
+---
+
+## 11. SQL Server 2025 Installation
+
+Perform independently on SQ01 and SQ02.
+
+Launch the previously copied installer:
+
+```text
+C:\sqlserver.exe
+```
+
+Run as Administrator.
+
+Select:
+
+```text
+Custom
+```
+
+Installation media download location:
+
+```text
+C:\SQL2025
+```
+
+Once SQL Server Installation Center opens:
+
+```text
+Installation
+New SQL Server stand-alone installation
+```
+
+### Edition Selection
+
+```text
+Enterprise Developer
+```
+
+Enterprise Developer is licensed for nonproduction development and testing.
+
+Do not select Evaluation edition.
+
+### Product Updates
+
+Allow SQL Server Setup to check for and install available product updates.
+
+### Installation Rules
+
+The Windows Firewall warning was expected.
+
+Windows Firewall was left enabled.
+
+### Azure Extension
+
+Disable Azure Extension for SQL Server.
+
+### Feature Selection
+
+Enable only:
+
+```text
+Database Engine Services
+```
+
+Leave the following unchecked:
+
+- SQL Server Replication
+- AI Services and Language Extensions
+- Full-Text Search
+- PolyBase
+- Analysis Services
+- Integration Services
+- Scale Out Master
+- Scale Out Worker
+
+Traditional SQL Server Replication is not required for Always On Availability Groups.
+
+### Installation Directories
+
+Leave the application directories at their defaults:
+
+```text
+C:\Program Files\Microsoft SQL Server\
+C:\Program Files (x86)\Microsoft SQL Server\
+```
+
+### Instance Configuration
+
+```text
+Default instance
+Instance ID: MSSQLSERVER
+```
+
+Both SQ01 and SQ02 use the default instance.
+
+---
+
+## 12. SQL Server Service Configuration
+
+### SQ01
+
+| Service | Account | Startup |
+|---|---|---|
+| SQL Server Database Engine | AD\svc_sql01 | Automatic |
+| SQL Server Agent | AD\svc_sqlagent01 | Automatic |
+| SQL Server Browser | Default | Disabled |
+
+### SQ02
+
+| Service | Account | Startup |
+|---|---|---|
+| SQL Server Database Engine | AD\svc_sql02 | Automatic |
+| SQL Server Agent | AD\svc_sqlagent02 | Automatic |
+| SQL Server Browser | Default | Disabled |
+
+Enter each service account's Active Directory password directly into the Password column.
+
+Enable:
+
+```text
+Grant Perform Volume Maintenance Tasks privilege to SQL Server Database Engine Service
+```
+
+This enables Instant File Initialization.
+
+Leave collation at the default and maintain identical collation on both instances.
+
+---
+
+## 13. Database Engine Configuration
+
+### Authentication
+
+```text
+Windows Authentication Mode
+```
+
+Do not enable Mixed Mode.
+
+Select:
+
+```text
+Add Current User
+```
+
+SQL administrator used during deployment:
+
+```text
+AD\Administrator
+```
+
+A dedicated SQL administrators security group will be configured later.
+
+### Data Directories
+
+| Setting | Path |
+|---|---|
+| Data root directory | D:\SQLData |
+| System database directory | D:\SQLData\MSSQL17.MSSQLSERVER\MSSQL\Data |
+| User database directory | D:\SQLData |
+| User database log directory | L:\SQLLogs |
+| Backup directory | B:\SQLBackup |
+
+The system database directory is automatically generated by SQL Server Setup.
+
+System database data and log files reside on D:. User database transaction logs default to L:.
+
+### TempDB Configuration
+
+| Setting | Value |
+|---|---|
+| Number of data files | 4 |
+| Initial size per data file | 256 MB |
+| Total initial data size | 1024 MB |
+| Autogrowth per data file | 64 MB |
+| Total data autogrowth | 256 MB |
+| Data directory | T:\SQLTempDB |
+| Log initial size | 256 MB |
+| Log autogrowth | 64 MB |
+| Log directory | T:\SQLTempDB |
+
+Remove the automatically generated D: directory from the TempDB data directory list.
+
+Total initial TempDB allocation, including the log: 1280 MB.
+
+### MaxDOP
+
+```text
+4
+```
+
+### Memory Configuration
+
+```text
+Minimum server memory: 0 MB
+Maximum server memory: 5120 MB
+```
+
+The maximum server memory setting is not a hard limit on all SQL Server process allocations.
+
+### FILESTREAM
+
+Leave disabled.
+
+### Complete Installation
+
+Review Ready to Install configuration.
+
+Click Install.
+
+Both SQ01 and SQ02 completed installation successfully.
+
+---
+
+## 14. Verify SQL Server Services
+
+Run elevated PowerShell:
+
+```powershell
+Get-Service MSSQLSERVER,SQLSERVERAGENT,SQLBrowser,SQLWriter
+```
+
+Expected results:
+
+| Service | Status |
+|---|---|
+| MSSQLSERVER | Running |
+| SQLSERVERAGENT | Running |
+| SQLBrowser | Stopped |
+| SQLWriter | Running |
+
+SQ01 service status verified successfully.
+
+SQ02 service verification remains part of the next lab session.
+
+---
+
+## 15. SQL Server Management Studio Installation
+
+SSMS was installed on SQ01 only as a temporary local management tool.
+
+Download:
+
+https://learn.microsoft.com/en-us/ssms/install/install
+
+Installed version:
+
+```text
+SQL Server Management Studio 22.12.1
+```
+
+Launch:
+
+```text
+vs_SSMS.exe
+```
+
+Install SSMS Core Components only.
+
+Leave optional workloads unchecked:
+
+- AI Assistance
+- Business Intelligence
+- Hybrid and Migration
+- Database DevOps
+
+Default installation directory:
+
+```text
+C:\Program Files\Microsoft SQL Server Management Studio 22\Release
+```
+
+Reboot after installation when prompted.
+
+SSMS is not required on either database server. It will eventually be installed on a dedicated physical Windows management workstation.
+
+---
+
+## 16. First SQL Server Connection
+
+Launch SSMS on SQ01.
+
+Connection parameters:
+
+```text
+Server Name: localhost
+Authentication: Windows Authentication
+User Name: AD\Administrator
+Database: Default
+Encryption: Mandatory
+Trust Server Certificate: Enabled
+```
+
+Trust Server Certificate was enabled temporarily for the internal lab because a trusted SQL Server TLS certificate has not yet been configured.
+
+Connection completed successfully.
+
+---
+
+## 17. SQL Server Verification Queries
+
+### Verify SQL Server Version
+
+```sql
+SELECT @@VERSION;
+```
+
+Observed SQL Server build:
+
+```text
+17.0.1000.7
+```
+
+### Verify Database File Locations
+
+```sql
+SELECT
+    DB_NAME(database_id) AS DatabaseName,
+    name AS LogicalName,
+    type_desc AS FileType,
+    physical_name AS FilePath
+FROM sys.master_files
+ORDER BY database_id, file_id;
+```
+
+Verified on SQ01:
+
+- master database: D:
+- model database: D:
+- msdb database: D:
+- Four TempDB data files: T:
+- TempDB transaction log: T:
+
+### Verify Default Storage Paths
+
+```sql
+SELECT
+    SERVERPROPERTY('InstanceDefaultDataPath') AS DataPath,
+    SERVERPROPERTY('InstanceDefaultLogPath') AS LogPath,
+    SERVERPROPERTY('InstanceDefaultBackupPath') AS BackupPath;
+```
+
+Verified on SQ01:
+
+```text
+DataPath:   D:\SQLData\
+LogPath:    L:\SQLLogs\
+BackupPath: B:\SQLBackup\
+```
+
+### Verify Memory and Parallelism
+
+```sql
+SELECT name, value_in_use
+FROM sys.configurations
+WHERE name IN (
+    'max server memory (MB)',
+    'min server memory (MB)',
+    'max degree of parallelism'
+);
+```
+
+Expected values:
+
+```text
+max server memory (MB)       5120
+min server memory (MB)       0
+max degree of parallelism    4
+```
+
+### Additional Configuration Verification
+
+For future validation of both instances:
+
+```sql
+SELECT
+    SERVERPROPERTY('ServerName') AS ServerName,
+    SERVERPROPERTY('Edition') AS Edition,
+    SERVERPROPERTY('ProductVersion') AS ProductVersion,
+    SERVERPROPERTY('Collation') AS Collation;
+```
+
+---
+
+## 18. Final Deployment Architecture
+
+```text
+Microstack Project
+|
++-- DS01
+|   +-- Active Directory Domain Services
+|   +-- DNS
+|   +-- NTP
+|
++-- SQ01
+|   +-- SQL Server 2025 Enterprise Developer
+|   +-- MSSQLSERVER
+|   +-- SQL Server Agent
+|   +-- SSMS 22
+|   +-- C: Windows / SQL binaries
+|   +-- D: SQLData
+|   +-- L: SQLLogs
+|   +-- T: SQLTempDB
+|   +-- B: SQLBackup
+|
++-- SQ02
+    +-- SQL Server 2025 Enterprise Developer
+    +-- MSSQLSERVER
+    +-- SQL Server Agent
+    +-- C: Windows / SQL binaries
+    +-- D: SQLData
+    +-- L: SQLLogs
+    +-- T: SQLTempDB
+    +-- B: SQLBackup
+
+Infrastructure:
+    OpenStack Nova
+    OpenStack Neutron / OVN
+    OpenStack Cinder
+    KVM / libvirt / VirtIO
+    Ceph RBD
+    Debian 13 Trixie
+```
+
+---
+
+## 19. Deployment Outcome
+
+- Both SQL Server installations completed successfully.
+- Eight additional Cinder volumes were provisioned and hot-attached.
+- All dedicated SQL volumes use GPT and NTFS with 64 KB allocation units.
+- Four dedicated Active Directory service accounts were created.
+- Windows Authentication successfully verified on SQ01.
+- SQL Server system database and TempDB file locations verified on SQ01.
+- Default user database, transaction log and backup paths verified on SQ01.
+- Cinder project volume quota increased.
+- No OpenStack service or Ceph configuration modifications were required.
+
+Both SQL Server instances currently operate independently.
+
+Database synchronization, Windows Server Failover Clustering and Always On Availability Groups have not yet been configured.
+
+Separate Cinder volumes provide logical storage separation but share the same underlying Ceph infrastructure.
+
+Local SQL backups stored on Ceph do not constitute independent disaster-recovery backups.
+
+---
+
+## 20. Future Lab Objectives
+
+- Complete SQ02 service and SQL configuration verification.
+- Configure floating IPs.
+- Enable and test RDP access.
+- Configure SQL Server TCP connectivity.
+- Configure Windows Firewall and Neutron security groups.
+- Establish bidirectional routing between physical and tenant networks.
+- Join physical Windows workstation to Active Directory.
+- Install SSMS and RSAT on the physical workstation.
+- Configure dedicated SQL administrator permissions.
+- Remove temporary SSMS installation from SQ01 if desired.
+- Learn T-SQL and database administration.
+- Configure database backups and restoration.
+- Configure SQL Server Agent maintenance jobs.
+- Deploy Windows Server Failover Clustering.
+- Configure Always On Availability Groups.
+- Test database synchronization and failover.
+
+**Deployment status: SQL Server infrastructure successfully installed. High availability and remote management remain pending.**
